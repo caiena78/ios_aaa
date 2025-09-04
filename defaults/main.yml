@@ -1,0 +1,8 @@
+---
+LOCAL_USER: "NONE"
+LOCAL_PWD: "NONE"
+LOCAL_ENABLE: "NONE"
+tacacspwd: "Password"
+ISE_LOCATION: "NONE"
+ISE_DESCRIPTION: "NONE"
+ise_debug: false

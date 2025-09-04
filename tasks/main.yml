@@ -1,0 +1,86 @@
+---  
+
+  - name: Include Get_mgnt_vrf
+    include_role:
+      name: get_mgnt_vrf
+
+
+  - name: Try new method to add user and enable password
+    block:
+      - name: Add local user and enable password (new method)
+        cisco.ios.ios_config:
+          lines:
+            - user {{LOCAL_USER}} privilege 15 algorithm-type scrypt secret {{LOCAL_PWD}}
+            - enable algorithm-type scrypt secret {{LOCAL_ENABLE}}
+
+    rescue:
+      - name: Fallback to old method
+        cisco.ios.ios_config:
+          lines:
+            - username {{LOCAL_USER}} privilege 15 secret {{LOCAL_PWD}}
+            - enable secret {{LOCAL_ENABLE}}
+    when:      
+      - LOCAL_USER != "NONE"    
+      - LOCAL_PWD != "NONE"
+      - LOCAL_ENABLE != "NONE"
+
+  - name: enable aaa new-model
+    ios_config:
+      lines:
+        - aaa new-model   
+
+
+  - name: Adding Tacacs Server Source Interface
+    cisco.ios.ios_config:
+      lines:
+        - "ip tacacs source-interface {{  mgntINT }}"      
+    when: mgntINT != "NOT_SET" 
+
+  
+    
+    
+  - name: TACACS configuration
+    cisco.ios.ios_config:
+      lines:        
+        - address ipv4 {{ item.address }}
+        - key {{ item.key }}
+        - timeout {{ item.host_timeout }}        
+      parents: ["tacacs server {{ item.name }}"]
+    loop: "{{ tacacs }}"
+
+  - name: Adding Tacacs Server Group (modern)     
+    ios_config:
+      lines:
+        - server name {{item.name}}
+      parents: [aaa group server tacacs+ TACACS-SERVERS]
+    loop: "{{tacacs}}"    
+     
+     
+     #ip vrf forwarding
+  - name: Adding Tacacs Server Group adding vrf (modern)     
+    ios_config:
+      lines:
+        - ip vrf forwarding {{item.name}}
+      parents: [aaa group server tacacs+ TACACS-SERVERS]
+    when: vrf_name != "NOT_SET"
+
+  - name: Add aaa
+    ios_config:
+      lines:
+      - aaa authentication suppress null-username
+      - aaa authentication login default group TACACS-SERVERS local-case
+      - aaa authentication enable default group TACACS-SERVERS enable
+      - aaa authorization console
+      - aaa authorization config-commands
+      - aaa authorization exec default group TACACS-SERVERS local if-authenticated
+      - aaa accounting send stop-record authentication failure
+      - aaa accounting suppress null-username
+      - aaa accounting exec default start-stop group TACACS-SERVERS
+      - aaa accounting commands 1 default start-stop group TACACS-SERVERS
+      - aaa accounting commands 15 default start-stop group TACACS-SERVERS
+      - aaa accounting system default start-stop group TACACS-SERVERS
+      match: line
+      replace: line  
+
+
+      #login authentication default
