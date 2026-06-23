@@ -1,4 +1,38 @@
----  
+---
+
+  - name: Ensure ISE skip log directory exists
+    ansible.builtin.file:
+      path: "{{ ise_skip_log_file | dirname }}"
+      state: directory
+      mode: '0755'
+    delegate_to: localhost
+
+  - name: Check if device exists in Cisco ISE by IP
+    ansible.builtin.uri:
+      url: "https://{{ ise_hostname }}:{{ ise_port }}/ers/config/networkdevice?filter=ipaddress.EQ.{{ ansible_host }}"
+      method: GET
+      url_username: "{{ ise_username }}"
+      url_password: "{{ ise_password }}"
+      force_basic_auth: yes
+      validate_certs: "{{ ise_verify }}"
+      headers:
+        Content-Type: "application/json"
+        Accept: "application/json"
+      status_code: 200
+    register: ise_device_check
+    delegate_to: localhost
+
+  - name: Log skipped device - not found in ISE
+    ansible.builtin.lineinfile:
+      path: "{{ ise_skip_log_file }}"
+      line: "{{ now(utc=True, fmt='%Y-%m-%d %H:%M:%S UTC') }} - {{ inventory_hostname }} ({{ ansible_host }}) - not found in ISE, skipping ios_aaa"
+      create: yes
+    delegate_to: localhost
+    when: ise_device_check.json.SearchResult.total | int == 0
+
+  - name: Skip host - device not found in Cisco ISE
+    ansible.builtin.meta: end_host
+    when: ise_device_check.json.SearchResult.total | int == 0
 
   - name: Include Get_mgnt_vrf
     include_role:
@@ -38,43 +72,173 @@
 
   
     
-    
-  - name: TACACS configuration
-    cisco.ios.ios_config:
-      lines:        
-        - address ipv4 {{ item.address }}
-        - key {{ item.key }}
-        - timeout {{ item.host_timeout }}        
-      parents: ["tacacs server {{ item.name }}"]
-    loop: "{{ tacacs }}"
+  # this does not work on the older switches     
+  # - name: TACACS configuration
+  #   cisco.ios.ios_config:
+  #     lines:        
+  #       - address ipv4 {{ item.address }}
+  #       - key {{ item.key }}
+  #       - timeout {{ item.host_timeout }}        
+  #     parents: ["tacacs server {{ item.name }}"]
+  #   loop: "{{ tacacs }}"
 
-  - name: Adding Tacacs Server Group (modern)     
+  # - name: Adding Tacacs Server Group (modern)     
+  #   ios_config:
+  #     lines:
+  #       - server name {{item.name}}
+  #     parents: [aaa group server tacacs+ TACACS-SERVERS]
+  #   loop: "{{tacacs}}"    
+
+
+  # - name: remove AAA group TACACS-SERVERS
+  #   cisco.ios.config:
+  #     lines:
+  #       - no aaa group server tacacs+ TACACS-SERVERS
+  #   ignore_errors: true
+
+
+
+  # - name: Gather running config
+  #   cisco.ios.ios_command:
+  #     commands: show running-config
+  #   register: running_config
+
+  # - name: Extract TACACS-SERVERS group block
+  #   set_fact:
+  #     tacacs_group_block: >-
+  #       {{ running_config.stdout[0] | regex_search('aaa group server tacacs\+ TACACS-SERVERS[\s\S]*?(?=\n\S|\Z)', multiline=True) }}
+
+
+
+
+  
+
+
+
+  - name: Modern TACACS Configuration Block
+    block:
+      - name: TACACS configuration (Modern)
+        cisco.ios.ios_config:
+          lines:        
+            - address ipv4 {{ item.address }}
+            - key {{ item.key }}
+            - timeout {{ item.host_timeout }}        
+          parents: ["tacacs server {{ item.name }}"]
+        loop: "{{ tacacs }}"
+        register: modern_config_result
+        ignore_errors: true
+
+  - name: Adding Tacacs Server Group (Modern)
     ios_config:
       lines:
-        - server name {{item.name}}
+        - server name {{ item.name }}       
       parents: [aaa group server tacacs+ TACACS-SERVERS]
-    loop: "{{tacacs}}"    
+    loop: "{{ tacacs }}"
+    when: modern_config_result.results is defined and modern_config_result.results[0].failed==false
+
+
+  - name: Adding Tacacs Server Group  source interface(Modern)
+    ios_config:
+      lines:
+        -  "ip tacacs source-interface {{  mgntINT }}"        
+      parents: [aaa group server tacacs+ TACACS-SERVERS]
+    when: 
+        - modern_config_result.results is defined  
+        - modern_config_result.results[0].failed==false 
+        - mgntINT != "NOT_SET" 
+        - vrf_name == "NOT_SET" 
+
+
+
+  - name: Adding Tacacs Server Group  source interface(Modern)
+    ios_config:
+      lines:
+        -  "ip tacacs source-interface {{  mgntINT }} vrf {{vrf_name}}"        
+      parents: [aaa group server tacacs+ TACACS-SERVERS]
+    register: tacacs_src_result_no_vrf
+    when: 
+        - modern_config_result.results is defined  
+        - modern_config_result.results[0].failed==false 
+        - mgntINT != "NOT_SET" 
+        - vrf_name != "NOT_SET" 
+  
+
+  
+  - name: Adding Tacacs Server Group  source interface(Modern)
+    ios_config:
+      lines:
+        -  "ip tacacs source-interface {{  mgntINT }}"        
+      parents: [aaa group server tacacs+ TACACS-SERVERS]
+    loop: "{{ tacacs }}"
+    register: tacacs_src_result_no_vrf
+    when: modern_config_result.results is defined and modern_config_result.results[0].failed==false and mgntINT != "NOT_SET" and vrf_name is not defined
+
+ 
+  - name: Mark TACACS source-interface configured
+    set_fact:
+      tacacs_source_configured: true
+    when:
+      - (tacacs_src_result is defined and tacacs_src_result is not failed)
+        or
+        (tacacs_src_result_no_vrf is defined and tacacs_src_result_no_vrf is not failed)
+
+ 
+ 
+
+
+
+
+  - name: Legacy TACACS Configuration Block
+    block:
+      - name: TACACS configuration Server (Legacy)
+        cisco.ios.ios_config:
+          lines:        
+            - tacacs-server host {{ item.address }} key {{ item.key }}
+        loop: "{{ tacacs }}"
+        
+      - name: Adding Tacacs Server Group (Legacy)
+        ios_config:
+          lines:
+            - server {{ item.address }}
+          parents: [aaa group server tacacs+ TACACS-SERVERS]
+        loop: "{{ tacacs }}"
+    when: modern_config_result.results is not defined or modern_config_result.results[0].failed==true
+
+
+
      
      
      #ip vrf forwarding
   - name: Adding Tacacs Server Group adding vrf (modern)     
     ios_config:
       lines:
-        - ip vrf forwarding {{item.name}}
+        - ip vrf forwarding {{vrf_name}}
       parents: [aaa group server tacacs+ TACACS-SERVERS]
-    when: vrf_name != "NOT_SET"
+    when:
+      - tacacs_source_configured | default(false)
+      - vrf_name is defined
+      - vrf_name != "NOT_SET"
+      
+
+  - name: Add aaa Null-username
+    ios_config:
+      lines:
+      - aaa authentication suppress null-username
+      - aaa accounting suppress null-username
+      match: line
+      replace: line  
+    ignore_errors: true
+
 
   - name: Add aaa
     ios_config:
       lines:
-      - aaa authentication suppress null-username
       - aaa authentication login default group TACACS-SERVERS local-case
       - aaa authentication enable default group TACACS-SERVERS enable
       - aaa authorization console
       - aaa authorization config-commands
       - aaa authorization exec default group TACACS-SERVERS local if-authenticated
       - aaa accounting send stop-record authentication failure
-      - aaa accounting suppress null-username
       - aaa accounting exec default start-stop group TACACS-SERVERS
       - aaa accounting commands 1 default start-stop group TACACS-SERVERS
       - aaa accounting commands 15 default start-stop group TACACS-SERVERS
@@ -83,4 +247,44 @@
       replace: line  
 
 
-      #login authentication default
+  - name: Configure console line (line con 0)
+    cisco.ios.ios_config:
+      parents:
+        - line con 0
+      lines:
+        - login authentication default
+        
+
+  - name: Configure VTY lines 0 through 4
+    cisco.ios.ios_config:
+      parents:
+        - line vty 0 4
+      lines:
+        - login authentication default
+  
+  - name: Configure VTY lines 5 through 15
+    cisco.ios.ios_config:
+      parents:
+        - line vty 5 15
+      lines:
+        - login authentication default
+
+
+
+  - name: Get current TACACS server group members
+    cisco.ios.ios_command:
+      commands:
+        - show running-config | section aaa group server tacacs+
+    register: ios_tacacs_group_config
+    when: remove_undefined_servers | bool
+
+  - name: Remove undefined servers from TACACS group
+    cisco.ios.ios_config:
+      lines:
+        - "no server name {{ item }}"
+      parents: aaa group server tacacs+ TACACS-SERVERS
+    loop: >-
+      {{ (ios_tacacs_group_config.stdout | default(['']))[0]
+         | regex_findall('server name (\S+)')
+         | difference(tacacs | map(attribute='name') | list) }}
+    when: remove_undefined_servers | bool
