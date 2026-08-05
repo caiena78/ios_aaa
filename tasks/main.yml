@@ -481,11 +481,19 @@
 
 
 
-  - name: Get current TACACS server group members
+  - name: Get running-config for TACACS server group
     cisco.ios.ios_command:
       commands:
-        - show running-config | section aaa group server tacacs+
-    register: ios_tacacs_group_config
+        - show running-config
+    register: ios_running_config
+    when: remove_undefined_servers | bool
+
+  - name: Extract TACACS-SERVERS group block
+    ansible.builtin.set_fact:
+      ios_tacacs_group_block: >-
+        {{ ios_running_config.stdout[0]
+           | regex_search('aaa group server tacacs\+ TACACS-SERVERS[\s\S]*?(?=\n\S|\Z)', multiline=True)
+           | default('') }}
     when: remove_undefined_servers | bool
 
   - name: Remove undefined servers from TACACS group
@@ -494,7 +502,7 @@
         - "no server name {{ item }}"
       parents: aaa group server tacacs+ TACACS-SERVERS
     loop: >-
-      {{ (ios_tacacs_group_config.stdout | default(['']))[0]
+      {{ ios_tacacs_group_block
          | regex_findall('server name (\S+)')
          | difference(tacacs | map(attribute='name') | list) }}
     when: remove_undefined_servers | bool
