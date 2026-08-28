@@ -496,7 +496,7 @@
            | default('') }}
     when: remove_undefined_servers | bool
 
-  - name: Remove undefined servers from TACACS group
+  - name: Remove undefined servers from TACACS group (modern, name-based)
     cisco.ios.ios_config:
       lines:
         - "no server name {{ item }}"
@@ -505,4 +505,15 @@
       {{ ios_tacacs_group_block
          | regex_findall('server name (\S+)')
          | difference(tacacs | map(attribute='name') | list) }}
+    when: remove_undefined_servers | bool
+
+  - name: Remove undefined servers from TACACS group (legacy, IP-based)
+    cisco.ios.ios_config:
+      lines:
+        - "no server {{ item }}"
+      parents: aaa group server tacacs+ TACACS-SERVERS
+    loop: >-
+      {{ ios_tacacs_group_block
+         | regex_findall('(?m)^\s*server (?!name\s)(\S+)')
+         | difference(tacacs | map(attribute='address') | list) }}
     when: remove_undefined_servers | bool
