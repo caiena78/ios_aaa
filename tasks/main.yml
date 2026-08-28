@@ -418,8 +418,39 @@
 
      
      
+  - name: Get running-config for TACACS server group
+    cisco.ios.ios_command:
+      commands:
+        - show running-config
+    register: ios_running_config
+
+  - name: Extract TACACS-SERVERS group block
+    ansible.builtin.set_fact:
+      ios_tacacs_group_block: >-
+        {{ ios_running_config.stdout[0]
+           | regex_search('aaa group server tacacs\+ TACACS-SERVERS[\s\S]*?(?=\n\S|\Z)', multiline=True)
+           | default('') }}
+
+  - name: Extract current VRF forwarding from TACACS-SERVERS group
+    ansible.builtin.set_fact:
+      ios_tacacs_group_vrf: >-
+        {{
+          (ios_tacacs_group_vrf_matches[0] if ios_tacacs_group_vrf_matches | length > 0 else 'NOT_SET')
+        }}
+    vars:
+      ios_tacacs_group_vrf_matches: "{{ ios_tacacs_group_block | regex_findall('(?m)^\\s*ip vrf forwarding (\\S+)') }}"
+
      #ip vrf forwarding
-  - name: Adding Tacacs Server Group adding vrf (modern)     
+  - name: Remove incorrect VRF forwarding from TACACS-SERVERS group
+    ios_config:
+      lines:
+        - "no ip vrf forwarding {{ ios_tacacs_group_vrf }}"
+      parents: [aaa group server tacacs+ TACACS-SERVERS]
+    when:
+      - ios_tacacs_group_vrf != "NOT_SET"
+      - ios_tacacs_group_vrf != vrf_name
+
+  - name: Adding Tacacs Server Group adding vrf (modern)
     ios_config:
       lines:
         - ip vrf forwarding {{vrf_name}}
@@ -480,21 +511,6 @@
         - login authentication default
 
 
-
-  - name: Get running-config for TACACS server group
-    cisco.ios.ios_command:
-      commands:
-        - show running-config
-    register: ios_running_config
-    when: remove_undefined_servers | bool
-
-  - name: Extract TACACS-SERVERS group block
-    ansible.builtin.set_fact:
-      ios_tacacs_group_block: >-
-        {{ ios_running_config.stdout[0]
-           | regex_search('aaa group server tacacs\+ TACACS-SERVERS[\s\S]*?(?=\n\S|\Z)', multiline=True)
-           | default('') }}
-    when: remove_undefined_servers | bool
 
   - name: Remove undefined servers from TACACS group (modern, name-based)
     cisco.ios.ios_config:
