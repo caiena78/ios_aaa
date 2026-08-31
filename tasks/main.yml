@@ -316,14 +316,14 @@
   #   ios_config:
   #     lines:
   #       - server name {{item.name}}
-  #     parents: [aaa group server tacacs+ TACACS-SERVERS]
+  #     parents: [aaa group server tacacs+ {{ tacacs_group_name }}]
   #   loop: "{{tacacs}}"    
 
 
-  # - name: remove AAA group TACACS-SERVERS
+  # - name: remove AAA group {{ tacacs_group_name }}
   #   cisco.ios.config:
   #     lines:
-  #       - no aaa group server tacacs+ TACACS-SERVERS
+  #       - no aaa group server tacacs+ {{ tacacs_group_name }}
   #   ignore_errors: true
 
 
@@ -362,7 +362,7 @@
     ios_config:
       lines:
         - server name {{ item.name }}       
-      parents: [aaa group server tacacs+ TACACS-SERVERS]
+      parents: ["aaa group server tacacs+ {{ tacacs_group_name }}"]
     loop: "{{ tacacs }}"
     when: modern_config_result.results is defined and modern_config_result.results[0].failed==false
 
@@ -371,7 +371,7 @@
     ios_config:
       lines:
         -  "ip tacacs source-interface {{  mgntINT }}"        
-      parents: [aaa group server tacacs+ TACACS-SERVERS]
+      parents: ["aaa group server tacacs+ {{ tacacs_group_name }}"]
     when: 
         - modern_config_result.results is defined  
         - modern_config_result.results[0].failed==false 
@@ -384,7 +384,7 @@
     ios_config:
       lines:
         -  "ip tacacs source-interface {{  mgntINT }} vrf {{vrf_name}}"        
-      parents: [aaa group server tacacs+ TACACS-SERVERS]
+      parents: ["aaa group server tacacs+ {{ tacacs_group_name }}"]
     register: tacacs_src_result_no_vrf
     when: 
         - modern_config_result.results is defined  
@@ -398,7 +398,7 @@
     ios_config:
       lines:
         -  "ip tacacs source-interface {{  mgntINT }}"        
-      parents: [aaa group server tacacs+ TACACS-SERVERS]
+      parents: ["aaa group server tacacs+ {{ tacacs_group_name }}"]
     loop: "{{ tacacs }}"
     register: tacacs_src_result_no_vrf
     when: modern_config_result.results is defined and modern_config_result.results[0].failed==false and mgntINT != "NOT_SET" and vrf_name is not defined
@@ -430,7 +430,7 @@
         ios_config:
           lines:
             - server {{ item.address }}
-          parents: [aaa group server tacacs+ TACACS-SERVERS]
+          parents: ["aaa group server tacacs+ {{ tacacs_group_name }}"]
         loop: "{{ tacacs }}"
     when: modern_config_result.results is not defined or modern_config_result.results[0].failed==true
 
@@ -448,7 +448,7 @@
     ansible.builtin.set_fact:
       ios_tacacs_group_block: >-
         {{ ios_running_config.stdout[0]
-           | regex_search('aaa group server tacacs\+ TACACS-SERVERS[\s\S]*?(?=\n\S|\Z)', multiline=True)
+           | regex_search('aaa group server tacacs\+ ' ~ (tacacs_group_name | regex_escape) ~ '[\s\S]*?(?=\n\S|\Z)', multiline=True)
            | default('') }}
 
   - name: Extract current VRF forwarding from TACACS-SERVERS group
@@ -465,7 +465,7 @@
     ios_config:
       lines:
         - "no ip vrf forwarding {{ ios_tacacs_group_vrf }}"
-      parents: [aaa group server tacacs+ TACACS-SERVERS]
+      parents: ["aaa group server tacacs+ {{ tacacs_group_name }}"]
     when:
       - ios_tacacs_group_vrf != "NOT_SET"
       - ios_tacacs_group_vrf != vrf_name
@@ -474,7 +474,7 @@
     ios_config:
       lines:
         - ip vrf forwarding {{vrf_name}}
-      parents: [aaa group server tacacs+ TACACS-SERVERS]
+      parents: ["aaa group server tacacs+ {{ tacacs_group_name }}"]
     when:
       - tacacs_source_configured | default(false)
       - vrf_name is defined
@@ -494,16 +494,18 @@
   - name: Add aaa
     ios_config:
       lines:
-      - aaa authentication login default group TACACS-SERVERS local-case
-      - aaa authentication enable default group TACACS-SERVERS enable
+      - aaa authentication login default group {{ tacacs_group_name }} local-case
+      - aaa authentication enable default group {{ tacacs_group_name }} enable
       - aaa authorization console
       - aaa authorization config-commands
-      - aaa authorization exec default group TACACS-SERVERS local if-authenticated
+      - aaa authorization exec default group {{ tacacs_group_name }} local if-authenticated
       - aaa accounting send stop-record authentication failure
-      - aaa accounting exec default start-stop group TACACS-SERVERS
-      - aaa accounting commands 1 default start-stop group TACACS-SERVERS
-      - aaa accounting commands 15 default start-stop group TACACS-SERVERS
-      - aaa accounting system default start-stop group TACACS-SERVERS
+      - aaa accounting exec default start-stop group {{ tacacs_group_name }}
+      - aaa accounting commands 0 default start-stop group {{ tacacs_group_name }}
+      - aaa accounting commands 1 default start-stop group {{ tacacs_group_name }}
+      - aaa accounting commands 7 default start-stop group {{ tacacs_group_name }}
+      - aaa accounting commands 15 default start-stop group {{ tacacs_group_name }}
+      - aaa accounting system default start-stop group {{ tacacs_group_name }}
       match: line
       replace: line  
 
@@ -516,19 +518,21 @@
         - login authentication default
         
 
-  - name: Configure VTY lines 0 through 4
+  - name: Extract configured VTY line ranges
+    ansible.builtin.set_fact:
+      ios_vty_line_ranges: >-
+        {{ ios_running_config.stdout[0] | regex_findall('(?m)^line vty (\S+ \S+)') }}
+
+  - name: Configure VTY lines
     cisco.ios.ios_config:
       parents:
-        - line vty 0 4
+        - "line vty {{ item }}"
       lines:
         - login authentication default
-  
-  - name: Configure VTY lines 5 through 15
-    cisco.ios.ios_config:
-      parents:
-        - line vty 5 15
-      lines:
-        - login authentication default
+    loop: "{{ ios_vty_line_ranges }}"
+    loop_control:
+      label: "line vty {{ item }}"
+    ignore_errors: true
 
 
 
@@ -536,7 +540,7 @@
     cisco.ios.ios_config:
       lines:
         - "no server name {{ item }}"
-      parents: aaa group server tacacs+ TACACS-SERVERS
+      parents: aaa group server tacacs+ {{ tacacs_group_name }}
     loop: >-
       {{ ios_tacacs_group_block
          | regex_findall('server name (\S+)')
@@ -547,7 +551,7 @@
     cisco.ios.ios_config:
       lines:
         - "no server {{ item }}"
-      parents: aaa group server tacacs+ TACACS-SERVERS
+      parents: aaa group server tacacs+ {{ tacacs_group_name }}
     loop: >-
       {{ ios_tacacs_group_block
          | regex_findall('(?m)^\s*server (?!name\s)(\S+)')

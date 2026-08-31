@@ -25,3 +25,6 @@ ise_skip_log_file: "{{ playbook_dir }}/logs/ise_not_found.log"
 # When true, remove any servers from aaa group server tacacs+ TACACS-SERVERS
 # that are not defined in the tacacs list variable.
 remove_undefined_servers: false
+
+# Name of the "aaa group server tacacs+" group used for TACACS AAA config.
+tacacs_group_name: "TACACS-SERVERS"
