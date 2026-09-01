@@ -529,6 +529,7 @@
         - "line vty {{ item }}"
       lines:
         - login authentication default
+        - authorization exec default
     loop: "{{ ios_vty_line_ranges }}"
     loop_control:
       label: "line vty {{ item }}"
