@@ -273,26 +273,48 @@
       - LOCAL_PWD != "NONE"
       - LOCAL_ENABLE != "NONE"
 
-  - name: Search running-config for per-privilege-level "commands ... default" AAA authorization exceptions
+  - name: Search running-config for AAA authorization/accounting exception lines
     cisco.ios.ios_command:
       commands:
         - show running-config | include aaa authorization commands
-    register: aaa_cmd_authz_lines
+        - show running-config | include aaa accounting exec
+        - show running-config | include aaa accounting commands
+    register: aaa_exception_lines
 
   - name: Build list of per-privilege-level command authorization lines to remove
     ansible.builtin.set_fact:
       aaa_cmd_authz_to_remove: >-
         {{
-          aaa_cmd_authz_lines.stdout[0]
+          aaa_exception_lines.stdout[0]
           | default('')
-          | regex_findall('(?m)^\s*(aaa authorization commands (?:0|1|7|15) default.*)$')
+          | regex_findall('(?m)^\s*(aaa authorization commands (?:0|1|7|15) \S+.*)$')
         }}
 
-  - name: Remove legacy per-privilege-level "commands ... default" AAA authorization exceptions
+  # "default" is the list name this role's own accounting config uses (see the
+  # "Add aaa" task below) - only remove OTHER named accounting exec/commands
+  # lists (e.g. a leftover "EJGHlist"), never the default ones we just pushed.
+  - name: Build list of non-default named AAA accounting exec/commands lines to remove
+    ansible.builtin.set_fact:
+      aaa_acct_named_to_remove: >-
+        {{
+          ((aaa_exception_lines.stdout[1] | default(''))
+            | regex_findall('(?m)^\s*(aaa accounting exec (?!default\b)\S+ start-stop group \S+.*)$'))
+          +
+          ((aaa_exception_lines.stdout[2] | default(''))
+            | regex_findall('(?m)^\s*(aaa accounting commands (?:0|1|7|15) (?!default\b)\S+ start-stop group \S+.*)$'))
+        }}
+
+  - name: Remove legacy per-privilege-level "commands ..." AAA authorization exceptions
     cisco.ios.ios_config:
       lines:
         - "no {{ item }}"
     loop: "{{ aaa_cmd_authz_to_remove }}"
+
+  - name: Remove non-default named AAA accounting exec/commands entries
+    cisco.ios.ios_config:
+      lines:
+        - "no {{ item }}"
+    loop: "{{ aaa_acct_named_to_remove }}"
 
   - name: Adding Tacacs Server Source Interface
     cisco.ios.ios_config:
